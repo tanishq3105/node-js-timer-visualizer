@@ -1,0 +1,875 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Node.js Event Loop Visualizer</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      :root {
+        --bg: #0a0a0f;
+        --surface: #111118;
+        --surface2: #1a1a24;
+        --border: rgba(255, 255, 255, 0.07);
+        --border2: rgba(255, 255, 255, 0.12);
+        --text: #e8e8f0;
+        --muted: #6b6b80;
+        --dim: #3a3a4a;
+
+        --blue: #4d9fff;
+        --blue-dim: rgba(77, 159, 255, 0.12);
+        --green: #3dd68c;
+        --green-dim: rgba(61, 214, 140, 0.12);
+        --amber: #ffb547;
+        --amber-dim: rgba(255, 181, 71, 0.12);
+        --gray: #8888a0;
+        --gray-dim: rgba(136, 136, 160, 0.1);
+
+        --font-mono: "JetBrains Mono", monospace;
+        --font-display: "Syne", sans-serif;
+      }
+
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-mono);
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 48px 24px 80px;
+      }
+
+      /* grid texture */
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+          linear-gradient(
+            90deg,
+            rgba(255, 255, 255, 0.015) 1px,
+            transparent 1px
+          );
+        background-size: 40px 40px;
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .wrapper {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 760px;
+      }
+
+      /* header */
+      header {
+        margin-bottom: 48px;
+      }
+
+      .eyebrow {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.15em;
+        color: var(--blue);
+        text-transform: uppercase;
+        margin-bottom: 10px;
+      }
+
+      h1 {
+        font-family: var(--font-display);
+        font-size: clamp(28px, 5vw, 42px);
+        font-weight: 800;
+        line-height: 1.1;
+        color: var(--text);
+        letter-spacing: -0.02em;
+      }
+
+      h1 span {
+        color: var(--muted);
+      }
+
+      .subtitle {
+        margin-top: 12px;
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.6;
+        max-width: 520px;
+      }
+
+      /* card */
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 28px 32px;
+        margin-bottom: 20px;
+      }
+
+      .card-label {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin-bottom: 20px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .card-label::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: var(--border);
+      }
+
+      /* slider control */
+      .slider-group {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .slider-group label {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      input[type="range"] {
+        -webkit-appearance: none;
+        flex: 1;
+        height: 4px;
+        background: var(--dim);
+        border-radius: 2px;
+        outline: none;
+        cursor: pointer;
+      }
+
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: var(--blue);
+        box-shadow: 0 0 12px rgba(77, 159, 255, 0.5);
+        cursor: pointer;
+        transition:
+          transform 0.15s,
+          box-shadow 0.15s;
+      }
+
+      input[type="range"]::-webkit-slider-thumb:hover {
+        transform: scale(1.2);
+        box-shadow: 0 0 20px rgba(77, 159, 255, 0.7);
+      }
+
+      .slider-val {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--blue);
+        min-width: 36px;
+        text-align: right;
+      }
+
+      /* run button */
+      .run-btn {
+        margin-top: 20px;
+        width: 100%;
+        padding: 14px;
+        background: var(--blue);
+        color: #000;
+        border: none;
+        border-radius: 10px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        cursor: pointer;
+        transition:
+          transform 0.15s,
+          box-shadow 0.15s,
+          opacity 0.15s;
+        text-transform: uppercase;
+      }
+
+      .run-btn:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 8px 24px rgba(77, 159, 255, 0.35);
+      }
+
+      .run-btn:active {
+        transform: translateY(0);
+        box-shadow: none;
+        opacity: 0.85;
+      }
+
+      /* timeline */
+      .timeline-row {
+        display: grid;
+        grid-template-columns: 110px 1fr 54px;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 12px;
+      }
+
+      .phase-label {
+        font-size: 11px;
+        color: var(--muted);
+        text-align: right;
+      }
+
+      .bar-track {
+        height: 32px;
+        background: var(--surface2);
+        border-radius: 6px;
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+
+      .bar-fill {
+        height: 100%;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        padding-left: 10px;
+        font-size: 11px;
+        font-weight: 500;
+        width: 0%;
+        transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+        white-space: nowrap;
+        overflow: hidden;
+        position: relative;
+      }
+
+      /* shimmer on bars */
+      .bar-fill::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(255, 255, 255, 0.1) 50%,
+          transparent 100%
+        );
+        transform: translateX(-100%);
+        animation: none;
+      }
+
+      .bar-fill.active::after {
+        animation: shimmer 1s ease forwards;
+      }
+
+      @keyframes shimmer {
+        to {
+          transform: translateX(100%);
+        }
+      }
+
+      .bar-sync {
+        background: var(--amber-dim);
+        color: var(--amber);
+        border: 1px solid rgba(255, 181, 71, 0.2);
+      }
+      .bar-loop {
+        background: var(--gray-dim);
+        color: var(--gray);
+        border: 1px solid rgba(136, 136, 160, 0.15);
+      }
+      .bar-imm {
+        background: var(--green-dim);
+        color: var(--green);
+        border: 1px solid rgba(61, 214, 140, 0.2);
+      }
+      .bar-to {
+        background: var(--blue-dim);
+        color: var(--blue);
+        border: 1px solid rgba(77, 159, 255, 0.2);
+      }
+
+      .time-val {
+        font-size: 11px;
+        color: var(--muted);
+        text-align: left;
+      }
+
+      /* axis */
+      .axis {
+        display: grid;
+        grid-template-columns: 110px 1fr 54px;
+        gap: 14px;
+        margin-top: 6px;
+        margin-bottom: 4px;
+      }
+
+      .axis-ticks {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        color: var(--dim);
+      }
+
+      /* console output */
+      .console-box {
+        background: #050508;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 18px 20px;
+        min-height: 72px;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .console-box::before {
+        content: "$ node index.js";
+        display: block;
+        font-size: 11px;
+        color: var(--dim);
+        margin-bottom: 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .console-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        line-height: 2;
+        opacity: 0;
+        transform: translateY(4px);
+        transition:
+          opacity 0.3s ease,
+          transform 0.3s ease;
+      }
+
+      .console-line.visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .console-line:nth-child(3) {
+        transition-delay: 0.1s;
+      }
+      .console-line:nth-child(4) {
+        transition-delay: 0.25s;
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+
+      .dot-imm {
+        background: var(--green);
+        box-shadow: 0 0 6px var(--green);
+      }
+      .dot-to {
+        background: var(--blue);
+        box-shadow: 0 0 6px var(--blue);
+      }
+
+      .ts {
+        color: var(--muted);
+      }
+      .cb-name {
+        color: var(--text);
+        font-weight: 500;
+      }
+
+      /* explanation */
+      .explanation {
+        margin-top: 16px;
+        padding: 14px 18px;
+        background: var(--surface2);
+        border-left: 2px solid var(--border2);
+        border-radius: 0 8px 8px 0;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.7;
+        display: none;
+      }
+
+      .explanation.show {
+        display: block;
+      }
+
+      .highlight {
+        color: var(--text);
+      }
+
+      /* verdict badge */
+      .verdict {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 500;
+        padding: 4px 10px;
+        border-radius: 20px;
+        margin-bottom: 14px;
+        letter-spacing: 0.05em;
+      }
+
+      .verdict.imm-wins {
+        background: var(--green-dim);
+        color: var(--green);
+        border: 1px solid rgba(61, 214, 140, 0.2);
+      }
+
+      .verdict.to-wins {
+        background: var(--blue-dim);
+        color: var(--blue);
+        border: 1px solid rgba(77, 159, 255, 0.2);
+      }
+
+      /* legend */
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-top: 6px;
+      }
+
+      .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .legend-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+      }
+
+      /* the 1ms marker */
+      .marker-line {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: rgba(255, 255, 255, 0.2);
+        pointer-events: none;
+        transition: left 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+
+      .marker-label {
+        position: absolute;
+        top: -18px;
+        transform: translateX(-50%);
+        font-size: 9px;
+        color: rgba(255, 255, 255, 0.3);
+        white-space: nowrap;
+      }
+
+      .bar-wrapper {
+        position: relative;
+      }
+
+      @media (max-width: 640px) {
+        body {
+          padding: 24px 14px 56px;
+        }
+
+        header {
+          margin-bottom: 32px;
+        }
+
+        .card {
+          padding: 20px 18px;
+        }
+
+        .subtitle {
+          font-size: 12px;
+        }
+
+        .slider-group {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 10px;
+        }
+
+        .slider-group label {
+          white-space: normal;
+        }
+
+        .slider-val {
+          align-self: flex-end;
+        }
+
+        .timeline-row,
+        .axis {
+          grid-template-columns: 86px 1fr 48px;
+          gap: 10px;
+        }
+
+        .phase-label,
+        .time-val {
+          font-size: 10px;
+        }
+
+        .bar-track {
+          height: 28px;
+        }
+
+        .legend {
+          gap: 10px 14px;
+        }
+
+        .console-box {
+          padding: 16px;
+        }
+      }
+
+      @media (max-width: 480px) {
+        body {
+          padding: 18px 12px 48px;
+        }
+
+        header {
+          margin-bottom: 28px;
+        }
+
+        h1 {
+          font-size: clamp(28px, 10vw, 36px);
+        }
+
+        .card {
+          padding: 18px 16px;
+          border-radius: 14px;
+        }
+
+        .timeline-row {
+          grid-template-columns: minmax(0, 1fr) auto;
+          grid-template-areas:
+            "label time"
+            "bar bar";
+          gap: 8px 10px;
+        }
+
+        .phase-label {
+          grid-area: label;
+          text-align: left;
+        }
+
+        .time-val {
+          grid-area: time;
+          text-align: right;
+        }
+
+        .bar-track {
+          grid-column: 1 / -1;
+        }
+
+        .axis {
+          display: none;
+        }
+
+        .console-line {
+          font-size: 12px;
+          line-height: 1.8;
+          align-items: flex-start;
+        }
+
+        .console-box::before {
+          content: "$ node index.js";
+          margin-bottom: 10px;
+          padding-bottom: 8px;
+        }
+
+        .explanation {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+      <header>
+        <div class="eyebrow">Node.js internals</div>
+        <h1>Event Loop <span>Timer Race</span></h1>
+        <p class="subtitle">
+          See why <code>setTimeout(fn, 0)</code> and
+          <code>setImmediate(fn)</code> fire in different orders depending on
+          how much sync work runs before the loop starts.
+        </p>
+      </header>
+
+      <!-- control -->
+      <div class="card">
+        <div class="card-label">Control</div>
+        <div class="slider-group">
+          <label>Sync startup delay</label>
+          <input
+            type="range"
+            id="syncDelay"
+            min="0"
+            max="5"
+            step="0.1"
+            value="0"
+            oninput="onSlider(this.value)"
+          />
+          <span class="slider-val" id="sliderVal">0.0ms</span>
+        </div>
+        <div
+          style="
+            margin-top: 12px;
+            font-size: 11px;
+            color: var(--muted);
+            line-height: 1.6;
+          "
+        >
+          Simulates heavy sync work (require(), loops, setup code) that runs
+          before the event loop begins. The 1ms timer clamp is the threshold —
+          cross it and <code>setTimeout</code> wins.
+        </div>
+        <button class="run-btn" onclick="runSim()">▶ Run simulation</button>
+      </div>
+
+      <!-- timeline -->
+      <div class="card">
+        <div class="card-label">Timeline</div>
+
+        <div class="legend" style="margin-bottom: 20px">
+          <div class="legend-item">
+            <div class="legend-dot" style="background: var(--amber)"></div>
+            sync work
+          </div>
+          <div class="legend-item">
+            <div class="legend-dot" style="background: var(--gray)"></div>
+            loop overhead
+          </div>
+          <div class="legend-item">
+            <div class="legend-dot" style="background: var(--green)"></div>
+            setImmediate
+          </div>
+          <div class="legend-item">
+            <div class="legend-dot" style="background: var(--blue)"></div>
+            setTimeout
+          </div>
+        </div>
+
+        <div class="timeline-row">
+          <div class="phase-label">sync work</div>
+          <div class="bar-track bar-wrapper" id="track-sync">
+            <div class="bar-fill bar-sync" id="bar-sync"></div>
+          </div>
+          <div class="time-val" id="t-sync">—</div>
+        </div>
+
+        <div class="timeline-row">
+          <div class="phase-label">loop overhead</div>
+          <div class="bar-track bar-wrapper" id="track-loop">
+            <div class="bar-fill bar-loop" id="bar-loop"></div>
+          </div>
+          <div class="time-val" id="t-loop">—</div>
+        </div>
+
+        <div class="timeline-row">
+          <div class="phase-label">setImmediate</div>
+          <div class="bar-track bar-wrapper" id="track-imm">
+            <div class="bar-fill bar-imm" id="bar-imm"></div>
+            <div class="marker-line" id="marker-imm">
+              <span class="marker-label">1ms clamp</span>
+            </div>
+          </div>
+          <div class="time-val" id="t-imm">—</div>
+        </div>
+
+        <div class="timeline-row">
+          <div class="phase-label">setTimeout</div>
+          <div class="bar-track bar-wrapper" id="track-to">
+            <div class="bar-fill bar-to" id="bar-to"></div>
+          </div>
+          <div class="time-val" id="t-to">—</div>
+        </div>
+
+        <div class="axis">
+          <div></div>
+          <div class="axis-ticks" id="axis-ticks">
+            <span>0ms</span><span>—</span><span>—</span><span>—</span
+            ><span>—</span>
+          </div>
+          <div></div>
+        </div>
+      </div>
+
+      <!-- output -->
+      <div class="card">
+        <div class="card-label">Console output</div>
+        <div id="verdict-wrap" style="display: none">
+          <div class="verdict" id="verdict"></div>
+        </div>
+        <div class="console-box" id="consoleBox">
+          <div id="out-placeholder" style="font-size: 12px; color: var(--dim)">
+            press run to see output...
+          </div>
+        </div>
+        <div class="explanation" id="explanation"></div>
+      </div>
+    </div>
+
+    <script>
+      const LOOP_OVERHEAD = 0.8;
+      const TIMER_CLAMP = 1.0;
+
+      function onSlider(v) {
+        document.getElementById("sliderVal").textContent =
+          parseFloat(v).toFixed(1) + "ms";
+      }
+
+      function pct(ms, maxTime) {
+        return Math.min((ms / maxTime) * 100, 99).toFixed(2) + "%";
+      }
+
+      function setBar(id, widthPct, text) {
+        const el = document.getElementById(id);
+        el.style.width = widthPct;
+        el.textContent = text;
+        el.classList.remove("active");
+        void el.offsetWidth;
+        el.classList.add("active");
+      }
+
+      function updateMarker(trackId, markerId, ms, maxTime) {
+        const track = document.getElementById(trackId);
+        const marker = document.getElementById(markerId);
+        const fraction = TIMER_CLAMP / maxTime;
+        marker.style.left = (fraction * 100).toFixed(2) + "%";
+      }
+
+      function updateAxisTicks(maxTime) {
+        const ticks = document.getElementById("axis-ticks");
+        const steps = 4;
+        ticks.innerHTML = "";
+        for (let i = 0; i <= steps; i++) {
+          const v = ((maxTime * i) / steps).toFixed(1);
+          const span = document.createElement("span");
+          span.textContent = v + "ms";
+          ticks.appendChild(span);
+        }
+      }
+
+      function runSim() {
+        const syncDelay = parseFloat(
+          document.getElementById("syncDelay").value,
+        );
+        const totalBeforeLoop = syncDelay + LOOP_OVERHEAD;
+        const timerExpired = totalBeforeLoop >= TIMER_CLAMP;
+
+        const maxTime = Math.max(totalBeforeLoop + 1.8, 5);
+
+        updateAxisTicks(maxTime);
+
+        // bar widths
+        setBar(
+          "bar-sync",
+          syncDelay > 0 ? pct(syncDelay, maxTime) : "0%",
+          syncDelay > 0 ? syncDelay.toFixed(1) + "ms" : "",
+        );
+
+        setBar(
+          "bar-loop",
+          pct(syncDelay + LOOP_OVERHEAD, maxTime),
+          LOOP_OVERHEAD.toFixed(1) + "ms",
+        );
+
+        let immTime, toTime;
+        if (!timerExpired) {
+          immTime = totalBeforeLoop + 0.15;
+          toTime = Math.max(immTime + 0.9, TIMER_CLAMP + LOOP_OVERHEAD + 0.6);
+        } else {
+          toTime = totalBeforeLoop + 0.15;
+          immTime = toTime + 0.5;
+        }
+
+        setBar("bar-imm", pct(immTime, maxTime), immTime.toFixed(2) + "ms");
+        setBar("bar-to", pct(toTime, maxTime), toTime.toFixed(2) + "ms");
+
+        document.getElementById("t-sync").textContent =
+          syncDelay.toFixed(1) + "ms";
+        document.getElementById("t-loop").textContent =
+          (syncDelay + LOOP_OVERHEAD).toFixed(2) + "ms";
+        document.getElementById("t-imm").textContent =
+          immTime.toFixed(2) + "ms";
+        document.getElementById("t-to").textContent = toTime.toFixed(2) + "ms";
+
+        // 1ms marker on both bottom rows
+        updateMarker("track-imm", "marker-imm", TIMER_CLAMP, maxTime);
+
+        // console output
+        const box = document.getElementById("consoleBox");
+        const placeholder = document.getElementById("out-placeholder");
+        if (placeholder) placeholder.remove();
+
+        // remove old lines
+        box.querySelectorAll(".console-line").forEach((el) => el.remove());
+
+        const lines = timerExpired
+          ? [
+              { dot: "dot-to", label: "timeout", ts: toTime.toFixed(2) },
+              { dot: "dot-imm", label: "immediate", ts: immTime.toFixed(2) },
+            ]
+          : [
+              { dot: "dot-imm", label: "immediate", ts: immTime.toFixed(2) },
+              { dot: "dot-to", label: "timeout", ts: toTime.toFixed(2) },
+            ];
+
+        lines.forEach(({ dot, label, ts }) => {
+          const line = document.createElement("div");
+          line.className = "console-line";
+          line.innerHTML = `<span class="dot ${dot}"></span><span class="ts">loop: ${ts}ms</span><span class="cb-name">'${label}'</span>`;
+          box.appendChild(line);
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => line.classList.add("visible")),
+          );
+        });
+
+        // verdict
+        const verdictWrap = document.getElementById("verdict-wrap");
+        const verdict = document.getElementById("verdict");
+        verdictWrap.style.display = "block";
+        if (!timerExpired) {
+          verdict.className = "verdict imm-wins";
+          verdict.textContent = "● setImmediate wins";
+        } else {
+          verdict.className = "verdict to-wins";
+          verdict.textContent = "● setTimeout wins";
+        }
+
+        // explanation
+        const exp = document.getElementById("explanation");
+        exp.classList.add("show");
+
+        const threshold = (TIMER_CLAMP - LOOP_OVERHEAD).toFixed(1);
+        if (!timerExpired) {
+          exp.innerHTML = `Startup: <span class="highlight">${syncDelay.toFixed(1)}ms sync</span> + <span class="highlight">${LOOP_OVERHEAD}ms loop overhead</span> = <span class="highlight">${totalBeforeLoop.toFixed(2)}ms</span> — under the 1ms clamp. The timer hasn't expired when the loop starts, so <span class="highlight">setImmediate</span> fires first in the check phase. setTimeout has to wait for the next iteration (~${(toTime - immTime).toFixed(2)}ms later).`;
+        } else {
+          exp.innerHTML = `Startup: <span class="highlight">${syncDelay.toFixed(1)}ms sync</span> + <span class="highlight">${LOOP_OVERHEAD}ms loop overhead</span> = <span class="highlight">${totalBeforeLoop.toFixed(2)}ms</span> — over the 1ms clamp. The timer is <em>already expired</em> when the loop starts. <span class="highlight">setTimeout</span> fires first in the timers phase, then setImmediate runs in check.`;
+        }
+      }
+    </script>
+  </body>
+</html>
